@@ -257,3 +257,35 @@ def economic_check(r):
 _original_evidence_check=evidence_check
 def evidence_check(r):
     return economic_check(r) if r.get('evidence_type')=='economic' else _original_evidence_check(r)
+
+
+# Require explicit human confirmation of randomized design when AI metadata is ambiguous.
+def verified_contrasts(rows):
+    out=[]
+    for r in rows:
+        if r.get('decision')!='Confirm' or r.get('measure')!='between-arm difference' or not r.get('arm') or not r.get('comparator'):continue
+        if r.get('design')!='direct randomized trial' and not r.get('randomized_confirmed'):continue
+        if not isinstance(r.get('weeks'),(int,float)) or r['weeks']<=0 or not isinstance(r.get('value'),(int,float)) or not math.isfinite(r['value']):continue
+        if (r.get('outcome'),r.get('unit')) in [('HbA1c','pp'),('weight','kg')]:out.append(r)
+    return out
+
+def economic_check(r):
+    import re
+    q=normalize_source(r.get('quote') or '')
+    if passage_status(q,r.get('source_text') or '')!='Exact source match':return 'Source not located'
+    nums=[float(x.replace(',','')) for x in re.findall(r'[-+]?\d+(?:,\d{3})*(?:\.\d+)?',q)]
+    return 'Number located' if r['value'] in nums else 'Number needs review'
+
+def relevant_rows(rows, drugs):
+    return [r for r in rows if r.get('decision')=='Confirm' and set(drugs_in(str(r.get('arm'))+' '+str(r.get('comparator')))).issubset(set(drugs)) and set(drugs_in(str(r.get('arm'))+' '+str(r.get('comparator'))))]
+
+
+_previous_task_screen=task_screen
+def task_screen(p,q,objective=0):
+    if objective==3:
+        econ=_previous_task_screen(p,q,1)
+        if econ[0]=='Direct':
+            p['evidence_domain']='economic'
+            return econ
+    p['evidence_domain']='economic' if objective==1 else 'clinical'
+    return _previous_task_screen(p,q,objective)

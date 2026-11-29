@@ -7,7 +7,7 @@ pio.templates["plotly_white"].layout.paper_bgcolor = "#FFFFFF"
 pio.templates["plotly_white"].layout.plot_bgcolor = "#FFFFFF"
 pio.templates["plotly_white"].layout.font.color = "#243249"
 import json,re,itertools,copy
-from engine import retrieve_ranked,search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified
+from engine import retrieve_ranked,search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified,relevant_rows,drugs_in
 from ai import ask,numeric_extract,retry_extract,economic_extract
 st.set_page_config(page_title='TheraValue',layout='wide')
 st.markdown("""<style>
@@ -93,7 +93,8 @@ def retrieve(w,key,default='',objective=0):
             try:
                 with st.spinner('Extracting PMID '+p['PMID']):
                     source=p['Abstract'];url=p['URL'];scope='Abstract'
-                    if objective==1:
+                    is_econ=objective==1 or (objective==3 and p.get('evidence_domain')=='economic')
+                    if is_econ:
                         try:
                             ft=full_text(p['PMID'])
                             if ft and ft[0]:
@@ -101,10 +102,10 @@ def retrieve(w,key,default='',objective=0):
                         except Exception:
                             st.warning('Full text unavailable; using abstract only.')
                     source=normalize_source(source)
-                    rr,nn=(economic_extract if objective==1 else numeric_extract)(KEY,p,source,url)
+                    rr,nn=(economic_extract if is_econ else numeric_extract)(KEY,p,source,url)
                     for r in rr:
                         # Source passage is selected by index; no generated quote recovery.
-                        r.update(source_text=source,source_scope=scope,relevance=p['relevance']);r['check']=evidence_check(r);r['decision']='Pending';r['raw_extraction']=copy.deepcopy({k:v for k,v in r.items() if k!='source_text'})
+                        r.update(source_text=source,source_scope=scope,relevance=p['relevance'],publication_types=p['Design']);r['check']=evidence_check(r);r['decision']='Pending';r['raw_extraction']=copy.deepcopy({k:v for k,v in r.items() if k!='source_text'})
                     rows.extend(rr);notes.append({'PMID':p['PMID'],'limitations':nn})
             except Exception as e:st.error('Extraction failed for '+p['PMID']+': '+str(e))
         if rows:w.update(rows=rows,notes=notes);w.pop('clinical_summary',None);S.pop(key+'editor',None);advance(w,1)
@@ -146,6 +147,8 @@ def review(w,key):
                 r=rows[i]
                 with st.expander(f"{r['arm']} · {r['outcome']} · {r['value']} {r['unit']} · {r['measure']}"):
                     st.write(r.get('quote'));st.caption(str(r.get('check'))+' · Comparator: '+str(r.get('comparator'))); checked=st.checkbox('I checked the arm, dose, outcome, value, unit and comparator against this passage',key=key+'attest'+str(i))
+                    if r.get('measure')=='between-arm difference' and r.get('design')!='direct randomized trial':
+                        r['randomized_confirmed']=st.checkbox('I verified this is a published randomized head-to-head contrast',value=bool(r.get('randomized_confirmed')),key=key+'random'+str(i))
                     if r.get('comparator_inferred'):st.warning('Comparator proposed from comparison group; verify explicitly against source.')
                     st.write('Methods: '+str(r.get('methods_quote') or 'Not extracted'))
                     x,y,z=st.columns(3)
@@ -216,15 +219,20 @@ def economic_display(result,ca,cb,da,db,weeks,effect,key):
 
 def economics(w,key,pairs):
     w.pop("economic_result",None)
-    published=[r for r in w.get("verified",[]) if any(x in str(r.get("outcome")).lower() for x in ("cost","icer","qaly","budget"))]
-    st.subheader("Published economic evidence")
-    if published:st.dataframe(pd.DataFrame(published).reindex(columns=["PMID","arm","outcome","value","unit","perspective","price_year"]),hide_index=True)
-    else:st.caption("No verified published economic estimates in this assessment.")
     st.subheader('Medication cost per additional HbA1c reduction')
     pairs=[(a,b) for a,b in pairs if compatible(a,b) and a['outcome']=='HbA1c' and a['unit']=='pp' and a.get('estimand') not in ('unknown',None,'') and a.get('manual_reference') and b.get('manual_reference')]
     if not pairs:
         contrasts=[r for r in verified_contrasts(w.get('verified',[])) if r['outcome']=='HbA1c']
-        if not contrasts:st.info('Select a verified randomized HbA1c contrast or document a matched pair in Verify.');return
+        if not contrasts:
+            candidates=[r for r in w.get('verified',[]) if r.get('decision')=='Confirm' and r.get('measure')=='between-arm difference' and r.get('outcome')=='HbA1c' and r.get('comparator')]
+            if candidates:
+                candidate=st.selectbox('Previously verified contrast — confirm study design',candidates,format_func=lambda r:f"{r['arm']} vs {r['comparator']} · PMID {r['PMID']}")
+                st.markdown(f"[Original publication]({candidate['source']})")
+                if st.checkbox('I verified that this reported contrast comes from a randomized head-to-head trial',key=key+'designattest'+str(candidate['PMID'])+str(candidate['arm'])):
+                    if st.button('Confirm study design',key=key+'designsave'):
+                        candidate['randomized_confirmed']=True;st.rerun()
+            else:st.info('No verified HbA1c contrast available. Open clinical comparison and verify a reported contrast.')
+            return
         r=st.selectbox('Reported randomized contrast',contrasts,format_func=lambda r:r['arm']+' vs '+r['comparator'])
         st.write('Reported difference:',r['value'],'pp');st.markdown(f"[Study]({r['source']})")
         basis=st.selectbox('Cost perspective',['Payer net cost','Acquisition benchmark','Cash price','Patient out-of-pocket'])
@@ -265,10 +273,27 @@ def clinical_assessment(w,rows,pairs):
     if not contrasts:st.info('No verified published direct contrast for the selected priorities. Use Compare therapies to verify additional evidence if needed.')
     if p.get('current'):st.write('Current therapy: '+p['current']+' — review duplication, interactions and need for adjustment.')
     for flag, guidance in {'Insulin or sulfonylurea use':'Review hypoglycemia risk and whether background therapy requires adjustment.','CKD':'Review kidney function, product-specific renal guidance and dehydration risk.','ASCVD':'Review product-specific cardiovascular outcomes evidence and indications.','Pancreatitis history':'Review pancreatitis history and product-specific warnings before selection.','Severe GI disease':'Review gastrointestinal tolerability and product-specific restrictions.'}.items():
-        if flag in history:st.warning(guidance)
+        if flag in history or (flag=='Insulin or sulfonylurea use' and re.search(r'insulin|glipizide|glimepiride|glyburide|sulfonylurea',p.get('current',''),re.I)):st.warning(guidance)
+    if 'CKD' in history and set(p.get('drugs',[])).intersection({'semaglutide','tirzepatide'}):
+        st.write('For injectable semaglutide and tirzepatide, renal impairment alone generally does not require dose adjustment. Confirm formulation-specific labeling; monitor renal function if significant GI symptoms cause volume depletion.')
+        st.markdown('[Ozempic labeling](https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=Ozempic) · [Mounjaro labeling](https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=Mounjaro)')
+    if p.get('access')=='High patient cost':st.write('Before initiation, obtain actual copay and coverage for each candidate; assess whether ongoing treatment is affordable. Do not assume cash price equals patient cost.')
     st.caption('Clinical review prompts are not patient-specific predictions or prescribing instructions.')
     st.write('Treatment selection requires review of individual contraindications, comorbidities, tolerability, coverage and preferences. No overall preferred therapy is established by these results alone.')
     if st.button('Save clinical assessment'):save('Clinical review',dict(profile=p,evidence=rows,contrasts=contrasts))
+
+def published_results(w,key):
+    rows=w.get('verified',[])
+    st.subheader('Published economic evaluation findings')
+    st.dataframe(pd.DataFrame(rows).reindex(columns=['PMID','arm','comparator','outcome','value','unit','perspective','price_year','economic_horizon','trial_duration','measure','country','cost_basis','model_type']),hide_index=True)
+    for (pmid,outcome,unit,measure),g in pd.DataFrame(rows).groupby(['PMID','outcome','unit','measure'],dropna=False):
+        if len(g)>1 and g['arm'].is_unique and all(g[c].nunique(dropna=False)==1 for c in ['economic_horizon','perspective','comparator','country','price_year','currency','cost_basis','model_type','population'] if c in g):
+            st.plotly_chart(px.bar(g,x='arm',y='value',title=f'{outcome} · PMID {pmid} (reported estimates; horizon may be unknown)',labels={'value':unit}),use_container_width=True)
+    st.caption('Reported study estimates only. Do not pool different perspectives, currencies, price years or model horizons. Missing context remains unknown.')
+    if st.button('Save economic literature assessment'):save('Economic literature assessment',dict(evidence=rows,audit=w.get('audit')))
+    a,b=st.columns(2)
+    if a.button('Review economic evidence',key=key+'econback'):advance(w,1)
+    if b.button('New economic search',key=key+'econnew'):advance(w,0)
 
 def workflow(w,key,objective=0,default=''):
     st.caption(['01 / Find evidence','02 / Verify findings','03 / Assess results'][w['stage']])
@@ -296,16 +321,24 @@ elif S.page==PAGES[1]:
     st.title(OBJ[i]);st.caption(['Clinical evidence intelligence','HEOR · Economic evidence and scenario analysis','Population expenditure modeling','Formulary & access decision support'][i])
     w=workspace('heor'+str(i));key='heor'+str(i)
     if i==2:budget(w)
-    elif i==1 and w['stage']==0:
+    elif i==1:
         st.subheader('Choose an economic task')
         mode=st.radio('Analysis type',['Trial-based medication value','Published economic evaluations'],key='econ_mode',horizontal=True)
-        if mode=='Published economic evaluations':retrieve(w,key,objective=1)
+        if mode=='Published economic evaluations':
+            if w['stage']<2:workflow(w,key,1)
+            else:published_results(w,key)
         else:
             st.caption('Reuse verified clinical evidence. No repeated literature search is required.')
             available=[r for rr in S.verified_library.values() for r in rr]
             if available:economics({'verified':available},key,[(a,b) for a,b in itertools.combinations(available,2) if comparison(a,b)])
             else:st.info('First verify a randomized HbA1c contrast in Compare therapies.')
             st.button('Open clinical evidence comparison',on_click=select_mode,args=(0,))
+    elif i==3 and w['stage']==0:
+        st.subheader('Build a formulary assessment')
+        chosen=st.multiselect('Therapies to assess',DRUGS,default=['tirzepatide','semaglutide'],key='formdrugs')
+        if st.button('Use verified evidence',disabled=not chosen):
+            w['verified']=relevant_rows([r for rr in S.verified_library.values() for r in rr],chosen);w['formdrugs']=chosen;advance(w,2)
+        with st.expander('Find additional evidence'):retrieve(w,key,objective=3)
     elif w['stage']<2:workflow(w,key,i)
     else:
         rows=w.get('verified',[]);pairs=[(a,b) for a,b in itertools.combinations(rows,2) if comparison(a,b)]
@@ -313,18 +346,14 @@ elif S.page==PAGES[1]:
             clinical_results(w,key)
             if st.button('Save clinical comparison'):save('Clinical comparison',dict(evidence=rows,question=w.get('question'),audit=w.get('audit')))
         elif i==1:
-            st.subheader('Published economic evaluation findings')
-            st.dataframe(pd.DataFrame(rows).reindex(columns=['PMID','arm','comparator','outcome','value','unit','perspective','price_year','economic_horizon','trial_duration','measure','country','cost_basis','model_type']),hide_index=True)
-            for (pmid,outcome,unit,measure),g in pd.DataFrame(rows).groupby(['PMID','outcome','unit','measure'],dropna=False):
-                if len(g)>1 and g['arm'].is_unique and 'economic_horizon' in g and g['economic_horizon'].notna().all() and g['economic_horizon'].nunique()==1:
-                    st.plotly_chart(px.bar(g,x='arm',y='value',title=f'{outcome} · PMID {pmid}',labels={'value':unit}),use_container_width=True)
-            st.caption('Reported study estimates only. Do not pool different perspectives, currencies, price years or model horizons. Missing context remains unknown.')
-            if st.button('Save economic literature assessment'):save('Economic literature assessment',dict(evidence=rows,audit=w.get('audit')))
+            published_results(w,key)
         else:
             st.subheader('Formulary decision brief')
+            chosen=w.get('formdrugs') or drugs_in(w.get('question',''))
+            if chosen:rows=relevant_rows([r for rr in S.verified_library.values() for r in rr],chosen)
             payer=st.selectbox('Coverage context',['Commercial','Medicare','Medicaid','Health system','Other / unknown'])
             access=st.text_area('Verified coverage criteria, patient cost, source and date',placeholder='Enter plan-specific information; unknown is acceptable.')
-            saved_budget=[r for r in S.reports if r['type']=='Budget scenario']
+            saved_budget=[r for r in S.reports if r['type']=='Budget scenario' and set(drugs_in(' '.join(r['data']['inputs'][:2])))==set(chosen)]
             saved_cost=''
             if saved_budget and st.checkbox('Include latest saved budget scenario'):
                 scenario=saved_budget[-1]['data'];saved_cost=json.dumps(scenario,default=str)
@@ -337,6 +366,12 @@ elif S.page==PAGES[1]:
                 try:
                     payload=[{k:v for k,v in r.items() if k not in ('source_text','raw_extraction')} for r in rows]
                     w['brief']=brief_from_verified(rows,payer,access,cost)
+                    contrasts=verified_contrasts(rows)
+                    w['brief']['Comparative interpretation']='; '.join(f"{r['arm']} vs {r['comparator']}: {r['value']} {r['unit']} {r['outcome']} at {r['weeks']} weeks (PMID {r['PMID']})" for r in contrasts) or 'No confirmed randomized contrasts; comparative benefit remains uncertain.'
+                    w['brief']['Budget implications']=f"Matched saved scenario: expenditure change ${scenario['results']['Change']:,.0f}; hypothetical or documented assumptions as entered, not a published estimate." if saved_cost else 'No matching budget scenario selected; run Budget Impact for these exact therapies and save it.'
+                    w['brief']['Formulary positioning']='Defer a preferred-status decision until comparative safety, plan-specific net costs and coverage are reviewed. Consider nonpreferred or parity access as options for committee discussion, not established recommendations.'
+                    w['brief']['Utilization management options']='For committee review: confirm labeled indication and eligibility; assess contraindications and continuity of therapy. Any step requirement needs clinical justification, exceptions and plan approval; no actual coverage policy inferred.'
+                    w['brief']['Evidence gaps']='Check comparative safety, applicable US economic evidence, actual net prices, budget scenario and plan coverage; foreign economic estimates are not directly transferable.' 
                     w['brief_inputs']=[payer,access,cost]
                 except Exception as e:st.error(str(e))
             if w.get('brief') and w.get('brief_inputs')==[payer,access,cost]:
@@ -359,7 +394,7 @@ elif S.page=='Clinical Review':
         if profile!=w['profile']:st.warning('Profile changed. Start a new focused review to apply changes.')
         if profile==w['profile']:
             from engine import drugs_in
-            rows=[r for rr in S.verified_library.values() for r in rr if set(drugs_in(str(r.get('arm'))+' '+str(r.get('comparator')))).intersection(profile['drugs'])]
+            rows=[r for rr in S.verified_library.values() for r in rr if r in relevant_rows([r],profile['drugs'])]
             clinical_assessment(w,rows,[])
             st.subheader('Next steps for this case')
             for goal in profile['goals']:
