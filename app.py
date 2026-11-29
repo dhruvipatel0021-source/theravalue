@@ -410,7 +410,13 @@ elif S.page=='My Assessments':
     st.title('My assessments');st.caption('Session only. Export before closing the app.')
     for i,r in enumerate(S.reports):
         with st.expander(f"{i+1} · {r['type']}"):
-            data=copy.deepcopy(r);st.download_button('Export assessment',json.dumps(data,indent=2,default=str),f'assessment_{i+1}.json',key='report'+str(i));st.write('Saved research record; export includes source and review information.')
+            try:
+                from assessment_export import make_report
+                st.download_button('Download readable report',make_report(r),file_name=f'TheraValue_assessment_{i+1}.html',mime='text/html',key='readable_report_'+str(i))
+                st.caption('Open in your browser. Print / Save as PDF if needed.')
+            except Exception as exc:
+                st.warning('Readable report unavailable ('+type(exc).__name__+'). Raw data is still available.')
+            st.download_button('Download raw research data (JSON)',json.dumps(r,indent=2,default=str),file_name=f'assessment_{i+1}.json',mime='application/json',key='report'+str(i))
     if not S.reports:st.info('No saved assessments.')
 else:
     st.title('Research methodology');st.caption('Research prototype · preliminary validation');st.graphviz_chart('digraph { rankdir=LR; bgcolor="transparent"; edge [color="#526B83"]; node [shape=box style="rounded,filled" fillcolor="#FFFFFF" fontcolor="#243249" color="#24665F"]; Retrieval -> Screening -> Extraction -> Verification -> Analysis; }');st.caption('Human verification is required before analysis. Limited searches and accessible text; no automated insurance coverage, full cost-utility analysis, persistent storage or prescribing recommendations.')
