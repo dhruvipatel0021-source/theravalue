@@ -336,6 +336,14 @@ elif S.page==PAGES[1]:
             if available:economics({'verified':available},key,[(a,b) for a,b in itertools.combinations(available,2) if comparison(a,b)])
             else:st.info('First verify a randomized HbA1c contrast in Compare therapies.')
             st.button('Open clinical evidence comparison',on_click=select_mode,args=(0,))
+    elif i==3 and not S.get('legacy_formulary',False):
+        try:
+            from formulary_review import render as render_formulary
+            render_formulary(st,w,KEY,save,DRUGS,S.reports,[r for rr in S.verified_library.values() for r in rr])
+        except Exception as exc:
+            st.error('New formulary workspace unavailable ('+type(exc).__name__+'). Other workspaces are unchanged.')
+        if st.button('Use original formulary workspace',key='legacy_formulary_switch'):
+            S.legacy_formulary=True;st.rerun()
     elif i==3 and w['stage']==0:
         st.subheader('Build a formulary assessment')
         chosen=st.multiselect('Therapies to assess',DRUGS,default=['tirzepatide','semaglutide'],key='formdrugs')
