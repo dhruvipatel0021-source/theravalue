@@ -7,6 +7,9 @@ pio.templates["plotly_white"].layout.paper_bgcolor = "#FFFFFF"
 pio.templates["plotly_white"].layout.plot_bgcolor = "#FFFFFF"
 pio.templates["plotly_white"].layout.font.color = "#243249"
 import json,re,itertools,copy
+import importlib
+import engine
+importlib.reload(engine)
 from engine import retrieve_ranked,search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified,relevant_rows,drugs_in
 from ai import ask,numeric_extract,retry_extract,economic_extract
 st.set_page_config(page_title='TheraValue',layout='wide')
