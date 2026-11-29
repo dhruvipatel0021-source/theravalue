@@ -25,7 +25,7 @@ def full_text(pmid):
     if not pmc:return None
     r=requests.get(f'https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML',timeout=30)
     if r.status_code==404:return None
-    r.raise_for_status(); root=ET.fromstring(r.content); body=root.find('.//body'); return ('\n'.join(' '.join(''.join(x.itertext()).split()) for x in body.findall('.//p')) if body is not None else '',f'https://europepmc.org/articles/{pmc}')
+    r.raise_for_status(); root=ET.fromstring(r.content); body=root.find('.//body'); return ('\n'.join(' '.join(' '.join(x.itertext()).split()) for x in body.findall('.//p')+body.findall('.//table-wrap')) if body is not None else '',f'https://europepmc.org/articles/{pmc}')
 
 def incremental(a,b,days_a,days_b,weeks,effect):
     if not all(math.isfinite(x) for x in (a,b,days_a,days_b,weeks,effect)) or min(a,b)<0 or min(days_a,days_b,weeks)<=0:raise ValueError('Invalid inputs')
@@ -219,3 +219,41 @@ def retrieve_ranked(q,objective=0):
     for p in unique.values():
         cat,reason,score=task_screen(p,q,objective);p.update(relevance=cat,reason=reason,rank_score=score)
     return sorted(unique.values(),key=lambda p:p['rank_score'],reverse=True),audit
+
+# Conservative title-first classification: publication tags alone do not establish design.
+def task_screen(p,q,objective=0):
+    import re
+    title=normalize_source(p['Title']).lower(); abstract=normalize_source(p['Abstract']).lower(); t=title+' '+abstract; design=p['Design'].lower(); drugs=drugs_in(q)
+    if re.fullmatch(r'\d+(?:\[PMID\])?',q.strip(),re.I):return 'Uncertain','Requested PMID; verify eligibility.',100
+    if 'editorial' in design or 'comment' in design:return 'Excluded','Editorial or commentary.',0
+    pop=r'type[ -]?(?:2|ii) diabet|\bt2dm?\b'
+    if re.search(r'without (?:type 2 )?diabetes|non.?diabetic|type 1 diabetes',title) and not re.search(r'with and without',title):return 'Excluded','Different population.',0
+    if re.search(r'obesity|overweight|weight.loss',title) and not re.search(pop,title):return 'Uncertain','Obesity-focused population; confirm T2D subgroup before inclusion.',15
+    if drugs and not all(d in drugs_in(t) for d in drugs):return 'Excluded','Requested therapies not all identified.',0
+    if not re.search(pop,t):return 'Uncertain','T2D population not confirmed.',15
+    econ=r'cost.effectiv|cost.utility|cost.benefit|pharmacoeconomic|\bqaly|\bicer\b|budget impact|cost per|cost.to.target|economic (?:evaluation|analysis)|pharmacy cost'
+    review='review' in design or bool(re.search(r'meta.analysis|systematic review',title))
+    if objective==1:
+        if not re.search(econ,title):return 'Supporting' if re.search(econ,abstract) else 'Excluded','Economic objective not established in title; inspect methods.',30 if re.search(econ,abstract) else 0
+        if review:return 'Supporting','Economic synthesis, not a primary model.',50
+        if drugs and not all(d in drugs_in(title) for d in drugs):return 'Uncertain','Confirm both therapies are modeled comparators.',45
+        return 'Direct','Candidate comparative economic evaluation; confirm model and population.',100
+    if re.search(r'indirect|network meta',title):return 'Indirect','Indirect comparison; do not treat as head-to-head.',80
+    if review:return 'Supporting','Evidence synthesis; inspect eligible comparisons.',40
+    if re.search(r'post.hoc|secondary analysis|exploratory|subgroup',title):return 'Supporting','Secondary analysis; avoid double counting parent trial.',45
+    if 'observational' in design or re.search(r'real.world|retrospective|cohort',title):return 'Supporting','Observational evidence; not randomized.',50
+    if 'randomized controlled trial' in design and len(drugs)>=2 and all(d in drugs_in(title) for d in drugs) and re.search(r'versus|\bvs\b|compar',title):return 'Direct','Candidate head-to-head randomized trial; confirm arms and outcomes.',100
+    return 'Uncertain','Confirm design, population and requested outcomes.',25
+
+# Economic source context is distinct from clinical trial timing.
+def economic_check(r):
+    import re
+    q=normalize_source(r.get('quote') or '')
+    if passage_status(q,r.get('source_text') or '')!='Exact source match':return 'Source not located'
+    nums=[float(x.replace(',','')) for x in re.findall(r'[-+]?\d[\d,]*(?:\.\d+)?',q)]
+    if r['value'] not in nums:return 'Number needs review'
+    return 'Number located'
+
+_original_evidence_check=evidence_check
+def evidence_check(r):
+    return economic_check(r) if r.get('evidence_type')=='economic' else _original_evidence_check(r)

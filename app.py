@@ -76,7 +76,7 @@ def retrieve(w,key,default='',objective=0):
     for category in ['Direct','Indirect','Supporting','Uncertain','Unscreened','Excluded']:
         group=[p for p in papers if p['relevance']==category]
         if not group:continue
-        with st.expander(f'{category} evidence · {len(group)}',expanded=category in ('Direct','Uncertain')):
+        with st.expander(f'{category} evidence · {len(group)}',expanded=category=='Direct'):
             for p in group:
                 with st.container(border=True):
                     st.markdown(f"**[{p['Title']}]({p['URL']})**");st.caption(p['reason']);st.caption(p['Design'])
@@ -93,6 +93,13 @@ def retrieve(w,key,default='',objective=0):
             try:
                 with st.spinner('Extracting PMID '+p['PMID']):
                     source=p['Abstract'];url=p['URL'];scope='Abstract'
+                    if objective==1:
+                        try:
+                            ft=full_text(p['PMID'])
+                            if ft and ft[0]:
+                                source=source+'\n'+ft[0][:35000];url=ft[1];scope='Abstract + accessible full text (up to 35,000 characters)'
+                        except Exception:
+                            st.warning('Full text unavailable; using abstract only.')
                     source=normalize_source(source)
                     rr,nn=(economic_extract if objective==1 else numeric_extract)(KEY,p,source,url)
                     for r in rr:
@@ -129,7 +136,7 @@ def review(w,key):
                 except Exception as e:st.error(str(e));st.stop()
             st.rerun()
     st.caption('Check that every requested outcome and treatment arm is represented; missing rows are not evidence of no effect.')
-    cols=['arm','outcome','value','unit','weeks','measure','comparator','check','decision']
+    cols=['arm','outcome','value','unit','measure','comparator','check','decision']+(['economic_horizon','trial_duration','perspective','price_year'] if key=='heor1' else ['weeks'])
     for pmid in dict.fromkeys(r['PMID'] for r in rows):
         indices=[i for i,r in enumerate(rows) if r['PMID']==pmid]
         with st.expander('Study '+pmid,expanded=True):
@@ -307,7 +314,10 @@ elif S.page==PAGES[1]:
             if st.button('Save clinical comparison'):save('Clinical comparison',dict(evidence=rows,question=w.get('question'),audit=w.get('audit')))
         elif i==1:
             st.subheader('Published economic evaluation findings')
-            st.dataframe(pd.DataFrame(rows).reindex(columns=['PMID','arm','comparator','outcome','value','unit','perspective','price_year','weeks','measure']),hide_index=True)
+            st.dataframe(pd.DataFrame(rows).reindex(columns=['PMID','arm','comparator','outcome','value','unit','perspective','price_year','economic_horizon','trial_duration','measure','country','cost_basis','model_type']),hide_index=True)
+            for (pmid,outcome,unit,measure),g in pd.DataFrame(rows).groupby(['PMID','outcome','unit','measure'],dropna=False):
+                if len(g)>1 and g['arm'].is_unique and 'economic_horizon' in g and g['economic_horizon'].notna().all() and g['economic_horizon'].nunique()==1:
+                    st.plotly_chart(px.bar(g,x='arm',y='value',title=f'{outcome} · PMID {pmid}',labels={'value':unit}),use_container_width=True)
             st.caption('Reported study estimates only. Do not pool different perspectives, currencies, price years or model horizons. Missing context remains unknown.')
             if st.button('Save economic literature assessment'):save('Economic literature assessment',dict(evidence=rows,audit=w.get('audit')))
         else:
