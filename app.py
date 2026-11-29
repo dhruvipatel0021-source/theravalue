@@ -396,15 +396,8 @@ elif S.page=='Clinical Review':
         st.caption('Assessment profile: '+', '.join(w['profile']['drugs'])+' · '+', '.join(w['profile']['goals']))
         if profile!=w['profile']:st.warning('Profile changed. Start a new focused review to apply changes.')
         if profile==w['profile']:
-            from engine import drugs_in
-            rows=[r for rr in S.verified_library.values() for r in rr if r in relevant_rows([r],profile['drugs'])]
-            clinical_assessment(w,rows,[])
-            st.subheader('Next steps for this case')
-            for goal in profile['goals']:
-                guidance={'HbA1c':'Confirm individualized goal and reassessment interval; review baseline therapy and adherence.','Weight':'Review weight goals, nutrition, tolerability and indication-specific dosing.','Cardiovascular outcomes':'Check product-specific cardiovascular indication and outcomes evidence.','Kidney outcomes':'Confirm eGFR, albuminuria and product-specific kidney evidence.','Tolerability':'Review GI symptoms, titration and hydration.','Hypoglycemia':'Review concomitant insulin or sulfonylureas and glucose monitoring.'}
-                st.write('**'+goal+':** '+guidance[goal])
-            st.caption('These are review prompts, not a treatment recommendation. Missing clinical information must be resolved by the treating clinician.')
-            st.button('Find additional clinical evidence',on_click=launch,args=(0,))
+            from clinical_review import render
+            render(st,w,profile,KEY,save)
     else:st.info('Select at least one therapy and a clinical priority to begin.')
 elif S.page=='Evidence Library':
     st.title('Evidence library');st.caption('Only articles you explicitly save appear here. Session storage.')
