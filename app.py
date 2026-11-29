@@ -1,12 +1,35 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import plotly.io as pio
+pio.templates.default = "plotly_dark"
+pio.templates["plotly_dark"].layout.paper_bgcolor = "#151F30"
+pio.templates["plotly_dark"].layout.plot_bgcolor = "#151F30"
+pio.templates["plotly_dark"].layout.font.color = "#E8EDF5"
 import json,re,itertools,copy
 from engine import search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified
 from ai import ask,numeric_extract,retry_extract
 st.set_page_config(page_title='TheraValue',layout='wide')
 st.markdown("""<style>
-.stApp{background:#f4f7fa;color:#20364a} .block-container{max-width:1280px;padding:1.4rem 2rem 2rem} h1,h2,h3{color:#17354b;letter-spacing:-.035em} h1{font-size:2.1rem!important} h2{font-size:1.45rem!important} h3{font-size:1.15rem!important} .hero{background:linear-gradient(115deg,#142e45,#245b69);padding:28px 32px;border-radius:16px;color:white;margin-bottom:12px;position:relative;overflow:hidden}.hero h1{color:white;margin:0}.hero p{color:#d4e7ed;margin-bottom:0}.orb{position:absolute;right:7%;top:10%;width:150px;height:150px;border:1px solid #77b7bd;border-radius:50%;box-shadow:0 0 0 18px #ffffff0b,0 0 0 36px #ffffff09}.hero h1,.hero p{position:relative;max-width:80%}.eyebrow{font-size:11px;letter-spacing:.14em;font-weight:700;color:#287f77} [data-testid=stVerticalBlockBorderWrapper]{border-radius:12px;background:white} [data-testid=stMetric]{background:white;border:1px solid #dce5ec;padding:12px 16px;border-radius:12px} .stButton button{border-radius:8px;font-weight:600} [data-testid=stExpander]{background:white;border-radius:10px} [data-testid=stCaptionContainer]{color:#52677b} [data-testid=stSidebar]{background:#eaf0f5} .stPlotlyChart{border:1px solid #e0e8ee;border-radius:12px;overflow:hidden} div[data-testid=stVerticalBlock]{gap:.75rem}
+.stApp{background:#0B1220;color:#E8EDF5}
+[data-testid="stHeader"]{background:#0B1220}
+.block-container{max-width:1240px;padding:4.5rem 2rem 2.5rem!important}
+h1,h2,h3{color:#E8EDF5;letter-spacing:-.035em;overflow-wrap:anywhere}
+h1{font-size:2.25rem!important} h2{font-size:1.5rem!important} h3{font-size:1.12rem!important}
+.hero{background:linear-gradient(120deg,#17283D,#142D35);border:1px solid #30475A;padding:30px 32px;border-radius:18px;margin:12px 0 18px;position:relative}
+.hero h1{color:#F3F7FC;font-size:2.8rem!important;margin:0;padding:0;line-height:1.2}.hero p{color:#B7C8D9;margin:10px 0 0;line-height:1.5}.hero .kicker{color:#79D5C7;font-size:.75rem;letter-spacing:.15em;font-weight:600;margin-bottom:12px}
+.eyebrow{font-size:12px;letter-spacing:.13em;font-weight:700;color:#79D5C7;margin:6px 0 8px}
+[data-testid="stVerticalBlockBorderWrapper"]{border-radius:14px;background:#151F30;border-color:#304052}
+[data-testid="stMetric"]{background:#151F30;border:1px solid #304052;padding:14px 16px;border-radius:12px}
+.stButton button,.stDownloadButton button{border-radius:9px;font-weight:600;min-height:44px;height:auto;white-space:normal;line-height:1.35;padding:.55rem .7rem}
+.stButton button[kind="primary"]{background:#54C6B5;color:#0B1220;border-color:#54C6B5}.stButton button[kind="primary"] p{color:#0B1220}
+[data-testid="stExpander"]{background:#151F30;border-radius:10px}
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p{color:#B0BED0}
+[data-testid="stSidebar"]{background:#151F30}
+.stPlotlyChart{border:1px solid #304052;border-radius:12px}
+a{color:#79D5C7!important} div[data-testid="stVerticalBlock"]{gap:.9rem}
+[data-testid="stHorizontalBlock"]{align-items:stretch}
+@media(max-width:700px){.block-container{padding:4.5rem 1rem 2rem!important}.hero{padding:22px}.hero h1{font-size:2.1rem!important}}
 </style>""",unsafe_allow_html=True)
 S=st.session_state
 for k,v in dict(page='Overview',objective=0,work={},library={},reports=[],verified_library={}).items():
@@ -23,7 +46,7 @@ def select_mode(i):S.objective=i
 def save(kind,data):S.reports.append(dict(type=kind,data=copy.deepcopy(data)));st.success('Saved for this session. Export from My Assessments.')
 def workspace(key):return S.work.setdefault(key,dict(stage=0,papers=[],rows=[],audit=[],notes=[]))
 def advance(w,n):w['stage']=n;st.rerun()
-nav=st.columns([3,2,2,2,2,2]);nav[0].markdown('**TheraValue**  ·  Research')
+nav=st.columns([3,2,2,2,2,2]);nav[0].button('TheraValue',on_click=go,args=('Overview',),use_container_width=True)
 for col,p in zip(nav[1:],PAGES[1:]):col.button(p,on_click=go,args=(p,),type='primary' if S.page==p else 'secondary',use_container_width=True)
 if S.page!='Overview':st.button('← Home',on_click=go,args=('Overview',))
 def retrieve(w,key,default='',objective=0):
@@ -179,7 +202,7 @@ def clinical_results(w,key):
         kwargs={}
         if all(isinstance(r.get('ci_low'),(int,float)) and isinstance(r.get('ci_high'),(int,float)) and r['ci_low']<=r['value']<=r['ci_high'] for r in rr):
             df['upper']=df.ci_high-df.value;df['lower']=df.value-df.ci_low;kwargs=dict(error_y='upper',error_y_minus='lower')
-        st.plotly_chart(px.bar(df,x='arm',y='value',text_auto=True,title=title,labels={'value':k[2],'arm':'Treatment'},color='arm',color_discrete_sequence=['#287f77','#547fa9','#8974b5','#bd864b'],**kwargs).update_layout(height=330,margin=dict(l=20,r=20,t=55,b=35),showlegend=False),key=key+'group'+str(i),use_container_width=True)
+        st.plotly_chart(px.bar(df,x='arm',y='value',text_auto=True,title=title,labels={'value':k[2],'arm':'Treatment'},color='arm',color_discrete_sequence=['#54C6B5','#91A9CF','#B7A0E3','#E0B77C'],**kwargs).update_layout(height=330,margin=dict(l=20,r=20,t=55,b=35),showlegend=False),key=key+'group'+str(i),use_container_width=True)
         st.markdown(f"[Study source]({rr[0]['source']})")
     st.caption('Study-level descriptive results only; no cross-trial pooling. Between-arm estimates are separate from baseline changes.')
     return rows,pairs
@@ -188,7 +211,7 @@ def economic_display(result,ca,cb,da,db,weeks,effect,key):
     if effect>0 and result['Incremental cost']<0:st.success('Lower modeled medication cost and greater observed HbA1c reduction.')
     st.dataframe(pd.DataFrame([result]),hide_index=True)
     df=pd.DataFrame([{'Intervention price change (%)':x,'Incremental cost ($)':incremental(ca*(1+x/100),cb,da,db,weeks,effect)['Incremental cost']} for x in range(-30,31,5)])
-    st.plotly_chart(px.line(df,x='Intervention price change (%)',y='Incremental cost ($)',markers=True,title='Sensitivity to intervention price',color_discrete_sequence=['#7065C8']),key=key+'sensitivity',use_container_width=True)
+    st.plotly_chart(px.line(df,x='Intervention price change (%)',y='Incremental cost ($)',markers=True,title='Sensitivity to intervention price',color_discrete_sequence=['#91A9CF']),key=key+'sensitivity',use_container_width=True)
     st.caption('One-way scenario sensitivity; comparator price and trial effect held constant.')
 
 def economics(w,key,pairs):
@@ -223,7 +246,7 @@ def budget(w=None):
     if None not in (ca,cb,n) and src and old and new:
         r=budget_model(n,ca,cb,da,db,u,y);
         if w is not None:w['budget_result']=dict(results=r,inputs=[old,new,ca,cb,da,db,n,u,y,src])
-        a,b,c=st.columns(3);a.metric('Current expenditure',f"${r['Current expenditure']:,.0f}");b.metric('Scenario expenditure',f"${r['Scenario expenditure']:,.0f}");c.metric('Expenditure change',f"${r['Change']:,.0f}");st.plotly_chart(px.bar(x=['Current','Scenario'],y=[r['Current expenditure'],r['Scenario expenditure']],labels={'x':'Scenario','y':'USD'},color_discrete_sequence=['#287f77']).update_layout(height=320,margin=dict(l=20,r=20,t=30,b=30)),use_container_width=True);st.caption('Constant population, prices, switching proportion and full persistence; excludes other medical costs.')
+        a,b,c=st.columns(3);a.metric('Current expenditure',f"${r['Current expenditure']:,.0f}");b.metric('Scenario expenditure',f"${r['Scenario expenditure']:,.0f}");c.metric('Expenditure change',f"${r['Change']:,.0f}");st.plotly_chart(px.bar(x=['Current','Scenario'],y=[r['Current expenditure'],r['Scenario expenditure']],labels={'x':'Scenario','y':'USD'},color_discrete_sequence=['#54C6B5']).update_layout(height=320,margin=dict(l=20,r=20,t=30,b=30)),use_container_width=True);st.caption('Constant population, prices, switching proportion and full persistence; excludes other medical costs.')
         st.plotly_chart(px.line(pd.DataFrame([{'Switching (%)':x,'Expenditure change ($)':budget_model(n,ca,cb,da,db,x,y)['Change']} for x in range(0,101,5)]),x='Switching (%)',y='Expenditure change ($)',title='Sensitivity to treatment uptake').update_layout(height=320,margin=dict(l=20,r=20,t=50,b=30)),use_container_width=True)
         if st.button('Save budget scenario'):save('Budget scenario',dict(results=r,inputs=[old,new,ca,cb,da,db,n,u,y,src]))
 def clinical_assessment(w,rows,pairs):
@@ -276,18 +299,17 @@ def workflow(w,key,objective=0,default=''):
         if st.button('← Review evidence'):advance(w,1)
         if st.button('Start another search'):advance(w,0)
 if S.page=='Overview':
-    st.markdown('<div class="hero"><div class="orb"></div><div style="color:#a6e4e5;font-size:12px;letter-spacing:2px">THERAVALUE / RESEARCH EDITION</div><h1>Evidence into value.</h1><p>Clinical and economic intelligence for GLP-1 therapies in type 2 diabetes.</p></div>',unsafe_allow_html=True)
-    st.markdown('<div class="eyebrow">CHOOSE YOUR DECISION</div>',unsafe_allow_html=True)
+    st.markdown('<div class="hero"><div class="kicker">GLP-1 THERAPIES · TYPE 2 DIABETES</div><h1>TheraValue</h1><p>Clinical Evidence &amp; Health Economics</p></div>',unsafe_allow_html=True)
+    st.markdown('<div class="eyebrow">ANALYSIS WORKSPACE</div>',unsafe_allow_html=True)
     descriptions=['Compare trial efficacy, safety and tolerability.','Explore published economics and incremental medication value.','Model uptake, expenditure and price sensitivity.','Integrate clinical evidence, affordability and plan criteria.']
-    colors=['#287f77','#426b8b','#426b8b','#287f77']
+    colors=['#54C6B5','#91A9CF','#91A9CF','#54C6B5']
     for j in (0,2):
         for col,i in zip(st.columns(2),range(j,j+2)):
             with col:
                 with st.container(border=True):
-                    st.markdown(f'<div style="height:5px;background:{colors[i]};border-radius:8px;margin-bottom:12px"></div>',unsafe_allow_html=True);st.subheader(OBJ[i]);st.caption(descriptions[i]);st.button('Open '+OBJ[i].lower()+' →',key='home'+str(i),on_click=launch,args=(i,),use_container_width=True)
+                    st.markdown(f'<div style="height:3px;background:{colors[i]};border-radius:8px;margin-bottom:12px"></div>',unsafe_allow_html=True);st.subheader(OBJ[i]);st.caption(descriptions[i]);st.button('Open '+OBJ[i].lower()+' →',key='home'+str(i),on_click=launch,args=(i,),use_container_width=True)
     with st.container(border=True):
         st.subheader('Patient-specific clinical review');st.caption('Explore clinical priorities, safety considerations and affordability for a de-identified case.');st.button('Open clinical review →',on_click=go,args=('Clinical Review',),type='primary')
-    st.caption('Research prototype · Human-reviewed evidence · No patient identifiers')
 elif S.page==PAGES[1]:
     i=S.objective
     cols=st.columns(4)
@@ -355,4 +377,4 @@ elif S.page=='My Assessments':
             data=copy.deepcopy(r);st.download_button('Export assessment',json.dumps(data,indent=2,default=str),f'assessment_{i+1}.json',key='report'+str(i));st.write('Saved research record; export includes source and review information.')
     if not S.reports:st.info('No saved assessments.')
 else:
-    st.title('Research methodology');st.caption('Research prototype · preliminary validation');st.graphviz_chart('digraph { rankdir=LR; node [shape=box style="rounded,filled" fillcolor="#DDEDE9" color="#287F77"]; Retrieval -> Screening -> Extraction -> Verification -> Analysis; }');st.caption('Human verification is required before analysis. Limited searches and accessible text; no automated insurance coverage, full cost-utility analysis, persistent storage or prescribing recommendations.')
+    st.title('Research methodology');st.caption('Research prototype · preliminary validation');st.graphviz_chart('digraph { rankdir=LR; bgcolor="transparent"; edge [color="#91A9CF"]; node [shape=box style="rounded,filled" fillcolor="#151F30" fontcolor="#E8EDF5" color="#54C6B5"]; Retrieval -> Screening -> Extraction -> Verification -> Analysis; }');st.caption('Human verification is required before analysis. Limited searches and accessible text; no automated insurance coverage, full cost-utility analysis, persistent storage or prescribing recommendations.')
