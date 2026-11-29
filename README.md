@@ -1,6 +1,2 @@
-# TheraValue
-Initial research application. Python 3.11 recommended.
-
-Run `pip install -r requirements.txt` then `streamlit run app.py`.
-Deploy app.py via Streamlit Community Cloud. Include the .streamlit folder.
-Live PubMed retrieval requires internet access. No API key is required for the limited search workflow. No AI extraction or insurance API is connected yet. Do not enter patient identifiers. Cost inputs are user-attested, not independently verified by software. Published SURPASS-2 values are from PMID 34170647. Session reports are not persistent.
+# TheraValue — research prototype
+Deploy app.py on Streamlit Community Cloud. Keep existing GROQ_API_KEY in Streamlit Secrets. Replace app.py, ai.py, engine.py and add .streamlit/config.toml. No paid service required by code; provider limits still apply. Session records must be exported before closing. Formulary briefs are deterministic summaries of reviewed rows, not AI-generated recommendations. Trial-duration medication cost scenarios are not full cost-effectiveness analyses. Live API and browser behavior require deployment verification.

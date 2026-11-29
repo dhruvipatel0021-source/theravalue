@@ -2,10 +2,12 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import json,re,itertools,copy
-from engine import search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source
+from engine import search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified
 from ai import ask,numeric_extract,retry_extract
 st.set_page_config(page_title='TheraValue',layout='wide')
-st.markdown('''<style>@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Inter:wght@400;600&display=swap'); .stApp{background:#edf4f2} h1,h2,h3{font-family:Manrope,sans-serif!important;color:#142b40;letter-spacing:-.03em} h1{font-size:2.7rem} .block-container{max-width:1200px;padding-top:2rem} [data-testid="stSidebar"]{background:#e8eff4} .hero{background:linear-gradient(115deg,#142b40,#287f77);padding:32px;border-radius:18px;color:white;margin-bottom:24px}.hero h1{color:white;margin:0}.hero p{color:#d4e7ed} .hero{position:relative;overflow:hidden;background:radial-gradient(circle at 85% 25%,#459caa 0%,transparent 32%),linear-gradient(115deg,#142b40,#245a71);padding:42px} .orb{position:absolute;right:8%;top:15%;width:125px;height:125px;border-radius:50%;background:radial-gradient(circle at 30% 25%,#d8ffff,#49a9b5 30%,#23536e 75%);box-shadow:18px 22px 38px #102b4488;opacity:.85} .hero h1,.hero p{position:relative;z-index:1;max-width:75%} [data-testid=stVerticalBlockBorderWrapper]{border-radius:16px} [data-testid=stMetric]{background:#fff;padding:16px;border-radius:12px} .eyebrow{font-size:12px;letter-spacing:.14em;font-weight:700;color:#087f8c} .stButton button{border-radius:9px} .stApp{font-family:Inter,sans-serif} </style>''',unsafe_allow_html=True)
+st.markdown("""<style>
+.stApp{background:#f4f7fa;color:#20364a} .block-container{max-width:1280px;padding:1.4rem 2rem 2rem} h1,h2,h3{color:#17354b;letter-spacing:-.035em} h1{font-size:2.1rem!important} h2{font-size:1.45rem!important} h3{font-size:1.15rem!important} .hero{background:linear-gradient(115deg,#142e45,#245b69);padding:28px 32px;border-radius:16px;color:white;margin-bottom:12px;position:relative;overflow:hidden}.hero h1{color:white;margin:0}.hero p{color:#d4e7ed;margin-bottom:0}.orb{position:absolute;right:7%;top:10%;width:150px;height:150px;border:1px solid #77b7bd;border-radius:50%;box-shadow:0 0 0 18px #ffffff0b,0 0 0 36px #ffffff09}.hero h1,.hero p{position:relative;max-width:80%}.eyebrow{font-size:11px;letter-spacing:.14em;font-weight:700;color:#287f77} [data-testid=stVerticalBlockBorderWrapper]{border-radius:12px;background:white} [data-testid=stMetric]{background:white;border:1px solid #dce5ec;padding:12px 16px;border-radius:12px} .stButton button{border-radius:8px;font-weight:600} [data-testid=stExpander]{background:white;border-radius:10px} [data-testid=stCaptionContainer]{color:#52677b} [data-testid=stSidebar]{background:#eaf0f5} .stPlotlyChart{border:1px solid #e0e8ee;border-radius:12px;overflow:hidden} div[data-testid=stVerticalBlock]{gap:.75rem}
+</style>""",unsafe_allow_html=True)
 S=st.session_state
 for k,v in dict(page='Overview',objective=0,work={},library={},reports=[],verified_library={}).items():
     if k not in S:S[k]=v
@@ -21,7 +23,7 @@ def select_mode(i):S.objective=i
 def save(kind,data):S.reports.append(dict(type=kind,data=copy.deepcopy(data)));st.success('Saved for this session. Export from My Assessments.')
 def workspace(key):return S.work.setdefault(key,dict(stage=0,papers=[],rows=[],audit=[],notes=[]))
 def advance(w,n):w['stage']=n;st.rerun()
-nav=st.columns([3,2,2,2,2,2]);nav[0].markdown('**TheraValue**')
+nav=st.columns([3,2,2,2,2,2]);nav[0].markdown('**TheraValue**  ·  Research')
 for col,p in zip(nav[1:],PAGES[1:]):col.button(p,on_click=go,args=(p,),type='primary' if S.page==p else 'secondary',use_container_width=True)
 if S.page!='Overview':st.button('← Home',on_click=go,args=('Overview',))
 def retrieve(w,key,default='',objective=0):
@@ -52,7 +54,7 @@ def retrieve(w,key,default='',objective=0):
             w.update(rows=copy.deepcopy([r for pmid in reuse for r in S.verified_library[pmid]]),question='Reused reviewed studies: '+', '.join(reuse),audit=[],notes=[]);advance(w,1)
     papers=w['papers']
     if not papers:return
-    st.caption('AI screening is preliminary; confirm eligibility. Search is limited, not systematic.')
+    st.caption('Rule-based screening is preliminary; confirm eligibility. Search is limited, not systematic.')
     with st.expander('Search audit'):st.dataframe(pd.DataFrame(w['audit']),hide_index=True)
     selected=[]
     for category in ['Direct','Indirect','Supporting','Uncertain','Unscreened','Excluded']:
@@ -128,10 +130,10 @@ def review(w,key):
                     if y.button('Reject result',key=key+'reject'+str(i)):r['decision']='Exclude';st.rerun()
                     if z.button('Needs correction',key=key+'correctflag'+str(i)):r['decision']='Needs correction';st.rerun()
             x,y=st.columns(2)
-            if x.button('Accept individually reviewed results',key=key+'studyaccept'+pmid,disabled=True):
+            if x.button('Accept individually reviewed results',key=key+'studyaccept'+pmid,disabled=not any(st.session_state.get(key+'attest'+str(i),False) and rows[i]['decision']=='Pending' for i in indices)):
                 for i in indices:
                     r=rows[i]
-                    if r['decision']=='Pending' and r['check'] in ['Number located','Arithmetic consistent'] and not r.get('comparator_inferred') and (r.get('measure')!='between-arm difference' or r.get('comparator')):r['decision']='Confirm'
+                    if st.session_state.get(key+'attest'+str(i),False) and r['decision']=='Pending' and r['check'] in ['Number located','Arithmetic consistent'] and not r.get('comparator_inferred') and (r.get('measure')!='between-arm difference' or r.get('comparator')):r['decision']='Confirm'
                 st.rerun()
             if y.button('Exclude entire study',key=key+'studyreject'+pmid):
                 for i in indices:rows[i]['decision']='Exclude'
@@ -154,7 +156,11 @@ def review(w,key):
     if b.button('Continue to assessment →',key=key+'next',type='primary',disabled=not valid):
         w['verified']=copy.deepcopy(valid)
         for r in valid:S.verified_library.setdefault(r['PMID'],[]);
-        for pmid in {r['PMID'] for r in valid}:S.verified_library[pmid]=copy.deepcopy([r for r in valid if r['PMID']==pmid])
+        for pmid in {r['PMID'] for r in valid}:
+            merged={tuple(str(r.get(f)) for f in ('arm','outcome','measure','comparator','weeks')):r for r in S.verified_library.get(pmid,[])}
+            for r in valid:
+                if r['PMID']==pmid:merged[tuple(str(r.get(f)) for f in ('arm','outcome','measure','comparator','weeks'))]=r
+            S.verified_library[pmid]=copy.deepcopy(list(merged.values()))
         advance(w,2)
 def clinical_results(w,key):
     rows=w.get('verified',[]);pairs=[(a,b) for a,b in itertools.combinations(rows,2) if comparison(a,b)]
@@ -173,7 +179,7 @@ def clinical_results(w,key):
         kwargs={}
         if all(isinstance(r.get('ci_low'),(int,float)) and isinstance(r.get('ci_high'),(int,float)) and r['ci_low']<=r['value']<=r['ci_high'] for r in rr):
             df['upper']=df.ci_high-df.value;df['lower']=df.value-df.ci_low;kwargs=dict(error_y='upper',error_y_minus='lower')
-        st.plotly_chart(px.bar(df,x='arm',y='value',text_auto=True,title=title,labels={'value':k[2],'arm':'Treatment'},color='arm',color_discrete_sequence=['#287f77','#547fa9','#8974b5','#bd864b'],**kwargs),key=key+'group'+str(i),use_container_width=True)
+        st.plotly_chart(px.bar(df,x='arm',y='value',text_auto=True,title=title,labels={'value':k[2],'arm':'Treatment'},color='arm',color_discrete_sequence=['#287f77','#547fa9','#8974b5','#bd864b'],**kwargs).update_layout(height=330,margin=dict(l=20,r=20,t=55,b=35),showlegend=False),key=key+'group'+str(i),use_container_width=True)
         st.markdown(f"[Study source]({rr[0]['source']})")
     st.caption('Study-level descriptive results only; no cross-trial pooling. Between-arm estimates are separate from baseline changes.')
     return rows,pairs
@@ -194,7 +200,7 @@ def economics(w,key,pairs):
     st.subheader('Medication cost per additional HbA1c reduction')
     pairs=[(a,b) for a,b in pairs if compatible(a,b) and a['outcome']=='HbA1c' and a['unit']=='pp' and a.get('estimand') not in ('unknown',None,'') and a.get('manual_reference') and b.get('manual_reference')]
     if not pairs:
-        contrasts=[r for r in w.get('verified',[]) if direct_contrast(r) and r['outcome']=='HbA1c' and r['unit']=='pp']
+        contrasts=[r for r in verified_contrasts(w.get('verified',[])) if r['outcome']=='HbA1c']
         if not contrasts:st.info('Select a verified randomized HbA1c contrast or document a matched pair in Verify.');return
         r=st.selectbox('Reported randomized contrast',contrasts,format_func=lambda r:r['arm']+' vs '+r['comparator'])
         st.write('Reported difference:',r['value'],'pp');st.markdown(f"[Study]({r['source']})")
@@ -217,8 +223,8 @@ def budget(w=None):
     if None not in (ca,cb,n) and src and old and new:
         r=budget_model(n,ca,cb,da,db,u,y);
         if w is not None:w['budget_result']=dict(results=r,inputs=[old,new,ca,cb,da,db,n,u,y,src])
-        st.metric('Expenditure change',f"${r['Change']:,.0f}");st.plotly_chart(px.bar(x=['Current','Scenario'],y=[r['Current expenditure'],r['Scenario expenditure']],labels={'x':'Scenario','y':'USD'},color_discrete_sequence=['#287f77']),use_container_width=True);st.caption('Constant population, prices, switching proportion and full persistence; excludes other medical costs.')
-        st.plotly_chart(px.line(pd.DataFrame([{'Switching (%)':x,'Expenditure change ($)':budget_model(n,ca,cb,da,db,x,y)['Change']} for x in range(0,101,5)]),x='Switching (%)',y='Expenditure change ($)',title='Sensitivity to treatment uptake'),use_container_width=True)
+        a,b,c=st.columns(3);a.metric('Current expenditure',f"${r['Current expenditure']:,.0f}");b.metric('Scenario expenditure',f"${r['Scenario expenditure']:,.0f}");c.metric('Expenditure change',f"${r['Change']:,.0f}");st.plotly_chart(px.bar(x=['Current','Scenario'],y=[r['Current expenditure'],r['Scenario expenditure']],labels={'x':'Scenario','y':'USD'},color_discrete_sequence=['#287f77']).update_layout(height=320,margin=dict(l=20,r=20,t=30,b=30)),use_container_width=True);st.caption('Constant population, prices, switching proportion and full persistence; excludes other medical costs.')
+        st.plotly_chart(px.line(pd.DataFrame([{'Switching (%)':x,'Expenditure change ($)':budget_model(n,ca,cb,da,db,x,y)['Change']} for x in range(0,101,5)]),x='Switching (%)',y='Expenditure change ($)',title='Sensitivity to treatment uptake').update_layout(height=320,margin=dict(l=20,r=20,t=50,b=30)),use_container_width=True)
         if st.button('Save budget scenario'):save('Budget scenario',dict(results=r,inputs=[old,new,ca,cb,da,db,n,u,y,src]))
 def clinical_assessment(w,rows,pairs):
     p=w.get('profile',{});st.subheader('Patient-specific treatment considerations')
@@ -228,12 +234,16 @@ def clinical_assessment(w,rows,pairs):
     if history:st.write('Safety review: '+', '.join(history))
     st.write('Access: '+p.get('access','Unknown')+' — confirm actual plan coverage and patient cost.')
     st.markdown('[Product labeling](https://dailymed.nlm.nih.gov/dailymed/) · [ADA Standards of Care](https://professional.diabetes.org/standards-of-care)')
-    contrasts=[r for r in rows if direct_contrast(r) and r['outcome'] in p.get('goals',[]) or direct_contrast(r) and r['outcome']=='weight' and 'Weight' in p.get('goals',[])]
+    contrasts=[r for r in verified_contrasts(rows) if r['outcome'].lower() in [g.lower() for g in p.get('goals',[])]]
     st.markdown('**Evidence-informed clinical interpretation**')
     for r in contrasts:
         st.write(f"{r['arm']} vs {r['comparator']}: reported {r['outcome']} difference {r['value']} {r['unit']} at {r['weeks']} weeks. This is a group-level result, not a predicted patient response.")
         st.markdown(f"[Publication]({r['source']})")
-    if not contrasts:st.info('No verified direct contrast for the selected priorities. Review evidence or refine the search.')
+    if not contrasts:st.info('No verified published direct contrast for the selected priorities. The descriptive arm results above remain available; do not interpret them as adjusted treatment effects.')
+    if p.get('current'):st.write('Current therapy: '+p['current']+' — review duplication, interactions and need for adjustment.')
+    for flag, guidance in {'Insulin or sulfonylurea use':'Review hypoglycemia risk and whether background therapy requires adjustment.','CKD':'Review kidney function, product-specific renal guidance and dehydration risk.','ASCVD':'Review product-specific cardiovascular outcomes evidence and indications.','Pancreatitis history':'Review pancreatitis history and product-specific warnings before selection.','Severe GI disease':'Review gastrointestinal tolerability and product-specific restrictions.'}.items():
+        if flag in history:st.warning(guidance)
+    st.caption('Clinical review prompts are not patient-specific predictions or prescribing instructions.')
     st.write('Treatment selection requires review of individual contraindications, comorbidities, tolerability, coverage and preferences. No overall preferred therapy is established by these results alone.')
     if st.button('Save clinical assessment'):save('Clinical review',dict(profile=p,evidence=rows,contrasts=contrasts))
 
@@ -269,7 +279,7 @@ if S.page=='Overview':
     st.markdown('<div class="hero"><div class="orb"></div><div style="color:#a6e4e5;font-size:12px;letter-spacing:2px">THERAVALUE / RESEARCH EDITION</div><h1>Evidence into value.</h1><p>Clinical and economic intelligence for GLP-1 therapies in type 2 diabetes.</p></div>',unsafe_allow_html=True)
     st.markdown('<div class="eyebrow">CHOOSE YOUR DECISION</div>',unsafe_allow_html=True)
     descriptions=['Compare trial efficacy, safety and tolerability.','Explore published economics and incremental medication value.','Model uptake, expenditure and price sensitivity.','Integrate clinical evidence, affordability and plan criteria.']
-    colors=['#087F8C','#7065C8','#39749B','#B17B32']
+    colors=['#287f77','#426b8b','#426b8b','#287f77']
     for j in (0,2):
         for col,i in zip(st.columns(2),range(j,j+2)):
             with col:
@@ -296,13 +306,19 @@ elif S.page==PAGES[1]:
             st.subheader('Formulary decision brief')
             payer=st.selectbox('Coverage context',['Commercial','Medicare','Medicaid','Health system','Other / unknown'])
             access=st.text_area('Verified coverage criteria, patient cost, source and date',placeholder='Enter plan-specific information; unknown is acceptable.')
+            saved_budget=[r for r in S.reports if r['type']=='Budget scenario']
+            saved_cost=''
+            if saved_budget and st.checkbox('Include latest saved budget scenario'):
+                scenario=saved_budget[-1]['data'];saved_cost=json.dumps(scenario,default=str)
+                st.caption('Saved scenario inputs and assumptions will be reproduced, not treated as published evidence.')
             cost=st.text_area('Documented economic evidence or cost inputs',placeholder='Enter source, perspective and date, or leave blank.')
+            cost='\n'.join(x for x in (cost,saved_cost) if x)
             st.caption('Only verified findings and documented inputs are used. No automatic coverage claims.')
             with st.expander('Reviewed evidence'):st.dataframe(pd.DataFrame(rows).reindex(columns=['PMID','arm','outcome','value','unit','measure','comparator']),hide_index=True)
             if st.button('Generate decision brief',type='primary'):
                 try:
                     payload=[{k:v for k,v in r.items() if k not in ('source_text','raw_extraction')} for r in rows]
-                    w['brief']=ask(KEY,'Return JSON with clinical_value, safety, economic_value, access, conditional_formulary_considerations, evidence_gaps. Cite PMID for every study claim. Use only supplied verified evidence and documented inputs; distinguish user inputs from publications. Never invent coverage, prices or clinical claims. No unconditional preference.',json.dumps(dict(evidence=payload,payer=payer,coverage=access,cost=cost)))
+                    w['brief']=brief_from_verified(rows,payer,access,cost)
                     w['brief_inputs']=[payer,access,cost]
                 except Exception as e:st.error(str(e))
             if w.get('brief') and w.get('brief_inputs')==[payer,access,cost]:

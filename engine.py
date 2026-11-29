@@ -148,3 +148,25 @@ def evidence_check(r):
     if not signed:return 'Number needs review'
     if r.get('measure')=='between-arm difference' and (not r.get('comparator') or not all(d in drugs_in(q) for d in drugs_in(r['comparator']))):return 'Comparator needs review'
     return 'Number located' # candidate only; individual human semantic review required
+
+
+def canonical_outcome(outcome, unit):
+    name=str(outcome or '').lower().replace('_',' ').strip()
+    if name in ('hba1c','hba1c change','change in hba1c','glycated hemoglobin change'):
+        return 'HbA1c', 'pp' if str(unit).lower() in ('pp','percentage point','percentage points','percent','%') else unit
+    if name in ('weight','body weight','body weight change','weight change','change in body weight'):
+        return 'weight',unit
+    return outcome,unit
+
+def verified_contrasts(rows):
+    return [r for r in rows if r.get('decision')=='Confirm' and direct_contrast(r) and r.get('weeks') and isinstance(r.get('value'),(int,float)) and ((r['outcome']=='HbA1c' and r['unit']=='pp') or (r['outcome']=='weight' and r['unit']=='kg'))]
+
+def brief_from_verified(rows, payer, access, cost):
+    result={k:[] for k in ('Clinical value','Safety','Published economics')}
+    for r in rows:
+        if r.get('decision')!='Confirm':continue
+        o=str(r.get('outcome','')); low=o.lower()
+        category='Published economics' if any(x in low for x in ('cost','icer','qaly','budget')) else 'Safety' if any(x in low for x in ('adverse','nausea','vomit','diarr','death','hypogly','discontinu')) else 'Clinical value'
+        comparator=' vs '+str(r['comparator']) if r.get('comparator') else ''
+        result[category].append(f"{r['arm']}{comparator}: {o}, {r['value']} {r['unit']} ({r['measure']}; {r.get('weeks') or 'unknown'} weeks; PMID {r['PMID']}).")
+    return {**{k:'\n\n'.join(v) if v else 'No verified findings in this assessment.' for k,v in result.items()},'Access':payer+': '+(access or 'Plan-specific coverage and patient costs not verified.'),'Documented cost inputs':cost or 'No cost inputs supplied.','Decision considerations':'Review efficacy, tolerability, actual coverage and comparable cost inputs before determining formulary position. No automatic step-therapy or prior-authorization criteria are proposed.','Evidence gaps':'This assessment is limited to reviewed findings; absence of evidence here does not establish absence in the literature.'}
