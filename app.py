@@ -7,7 +7,7 @@ pio.templates["plotly_white"].layout.paper_bgcolor = "#FFFFFF"
 pio.templates["plotly_white"].layout.plot_bgcolor = "#FFFFFF"
 pio.templates["plotly_white"].layout.font.color = "#243249"
 import json,re,itertools,copy
-from engine import search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified
+from engine import retrieve_ranked,search_pubmed,full_text,evidence_check,comparison,compatible,incremental,budget_model,build_query,screen,recover_passage,direct_contrast,normalize_source,canonical_outcome,verified_contrasts,brief_from_verified
 from ai import ask,numeric_extract,retry_extract,economic_extract
 st.set_page_config(page_title='TheraValue',layout='wide')
 st.markdown("""<style>
@@ -58,18 +58,10 @@ def retrieve(w,key,default='',objective=0):
         w.update(papers=[],rows=[],audit=[],notes=[],question=q);w.pop('economic_result',None);w.pop('budget_result',None);w.pop('brief',None)
         try:
             with st.spinner('Planning and screening literature…'):
-                terms=build_query(q)
-                hits=search_pubmed(terms,20);
-                if '[PMID]' not in terms and objective != 1:
-                    rq='('+terms+') AND (randomized controlled trial[pt] OR random*[tiab])'; trialhits=search_pubmed(rq,20);w['audit'].append({'query':rq,'retrieved':len(trialhits)});hits=list({p['PMID']:p for p in trialhits+hits}.values())
-                w['audit'].append({'query':terms,'retrieved':len(hits)})
-                if objective in (1,3) and '[PMID]' not in terms:
-                    try:
-                        eq='('+terms+') AND (economic[tiab] OR cost[tiab] OR budget[tiab])'; extra=search_pubmed(eq,10);w['audit'].append({'query':eq,'retrieved':len(extra)});hits=list({p['PMID']:p for p in (extra if objective==1 else hits+extra)}.values())
-                    except Exception:w['audit'].append({'economic search':'failed'})
-                for p in hits:
-                    category,reason=screen(p,q);p.update(relevance=category,reason=reason)
+                hits,audit=retrieve_ranked(q,objective)
+                w['audit']=audit
                 w['papers']=hits
+                if not hits:st.warning('No matching publications retrieved. Try a direct PMID or revise the query.')
                 # Preliminary local screening avoids multiple AI calls before extraction.
         except Exception as e:st.error('Search failed: '+str(e)+' Try a direct PMID or retry.')
     if S.verified_library:

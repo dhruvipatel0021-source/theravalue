@@ -170,3 +170,52 @@ def brief_from_verified(rows, payer, access, cost):
         comparator=' vs '+str(r['comparator']) if r.get('comparator') else ''
         result[category].append(f"{r['arm']}{comparator}: {o}, {r['value']} {r['unit']} ({r['measure']}; {r.get('weeks') or 'unknown'} weeks; PMID {r['PMID']}).")
     return {**{k:'\n\n'.join(v) if v else 'No verified findings in this assessment.' for k,v in result.items()},'Access':payer+': '+(access or 'Plan-specific coverage and patient costs not verified.'),'Documented cost inputs':cost or 'No cost inputs supplied.','Decision considerations':'Review efficacy, tolerability, actual coverage and comparable cost inputs before determining formulary position. No automatic step-therapy or prior-authorization criteria are proposed.','Evidence gaps':'This assessment is limited to reviewed findings; absence of evidence here does not establish absence in the literature.'}
+
+# Task-specific retrieval and conservative preliminary screening.
+ECON_TERMS='("Cost-Benefit Analysis"[MeSH Terms] OR "Economics, Pharmaceutical"[MeSH Terms] OR cost-effectiveness[tiab] OR cost-effective[tiab] OR cost-utility[tiab] OR cost-benefit[tiab] OR pharmacoeconomic*[tiab] OR QALY*[tiab] OR ICER[tiab] OR "budget impact"[tiab] OR "cost per"[tiab] OR "cost to target"[tiab] OR "cost-to-target"[tiab] OR "economic evaluation"[tiab] OR "economic analysis"[tiab] OR "pharmacy cost"[tiab])'
+T2D='("Diabetes Mellitus, Type 2"[MeSH Terms] OR "type 2 diabetes"[tiab] OR "type II diabetes"[tiab] OR T2DM[tiab] OR T2D[tiab])'
+
+def search_plan(q, objective=0):
+    import re
+    q=q.strip()
+    if re.fullmatch(r'\d+(?:\[PMID\])?',q,re.I):return [q.split('[')[0]+'[PMID]']
+    if '[' in q or re.search(r'\b(?:AND|OR|NOT)\b',q):
+        return ['('+q+') AND '+ECON_TERMS] if objective==1 else [q]
+    drugs=drugs_in(q)
+    if not drugs:raise ValueError('Name a GLP-1 therapy or enter a PubMed query or PMID.')
+    base=' AND '.join('('+' OR '.join(a+'[tiab]' for a in ALIASES[d])+')' for d in drugs)
+    # T2D is the platform scope; explicit obesity-only requests are not silently converted.
+    if re.search(r'without diabetes|non.?diabetic|obesity only',q,re.I):raise ValueError('This platform is scoped to type 2 diabetes; use an explicit PubMed query for other populations.')
+    base+=' AND '+T2D
+    if objective==1:return [base+' AND '+ECON_TERMS]
+    trial=base+' AND (randomized controlled trial[pt] OR random*[tiab])'
+    if objective==3:return [trial,base+' AND '+ECON_TERMS,base]
+    return [trial,base]
+
+def task_screen(p,q,objective=0):
+    import re
+    title=p['Title'].lower(); t=(title+' '+p['Abstract'].lower()); design=p['Design'].lower(); drugs=drugs_in(q)
+    if re.fullmatch(r'\d+(?:\[PMID\])?',q.strip(),re.I):return 'Uncertain','Requested PMID; confirm eligibility.',100
+    if 'editorial' in design or 'comment' in design:return 'Excluded','Editorial or commentary.',0
+    if re.search(r'without (?:type 2 )?diabetes|non.?diabetic',title) and not re.search(r'with and without',title):return 'Excluded','Title indicates population without diabetes.',0
+    if drugs and not all(d in drugs_in(t) for d in drugs):return 'Excluded','Not all requested therapies identified in title or abstract.',5
+    pop=bool(re.search(r'type[ -]?(?:2|ii) diabet|\bt2dm\b|\bt2d\b',t))
+    econ=r'cost.effectiv|cost.utility|cost.benefit|pharmacoeconomic|\bqaly|\bicer\b|budget impact|cost per|cost.to.target|economic (?:evaluation|analysis)|pharmacy cost'
+    if objective==1:
+        if not re.search(econ,t):return 'Excluded','No targeted economic analysis identified.',10
+        if not pop:return 'Uncertain','Economic evidence; T2D population not confirmed.',35
+        if 'review' in design or re.search(r'systematic review|meta.analysis',title):return 'Supporting','Economic evidence synthesis; inspect included studies.',60
+        return 'Direct','Candidate comparative economic evaluation; confirm population, perspective and methods.',90+10*bool(re.search(econ,title))
+    if not pop:return 'Uncertain','T2D population not established.',25
+    cat,reason=screen(p,q)
+    return cat,reason,{'Direct':100,'Supporting':60,'Uncertain':45}.get(cat,10)
+
+def retrieve_ranked(q,objective=0):
+    audit=[]; unique={}
+    for query in search_plan(q,objective):
+        hits=search_pubmed(query,80 if objective==1 else 40)
+        audit.append({'query':query,'retrieved':len(hits)})
+        for p in hits:unique[p['PMID']]=p
+    for p in unique.values():
+        cat,reason,score=task_screen(p,q,objective);p.update(relevance=cat,reason=reason,rank_score=score)
+    return sorted(unique.values(),key=lambda p:p['rank_score'],reverse=True),audit
