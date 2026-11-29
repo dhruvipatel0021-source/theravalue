@@ -1,2 +1,4 @@
 # TheraValue — research prototype
 Deploy app.py on Streamlit Community Cloud. Keep existing GROQ_API_KEY in Streamlit Secrets. Replace app.py, ai.py, engine.py and add .streamlit/config.toml. No paid service required by code; provider limits still apply. Session records must be exported before closing. Formulary briefs are deterministic summaries of reviewed rows, not AI-generated recommendations. Trial-duration medication cost scenarios are not full cost-effectiveness analyses. Live API and browser behavior require deployment verification.
+
+Workflow update: clinical comparison retains the original extraction and graphs. Economic evaluation offers a separate published-economic extraction workflow and a trial-based calculator using session-verified evidence. Clinical review uses patient profile prompts and existing verified evidence without automatically running a comparison. No new dependencies or secrets. Live API and browser testing still required.
